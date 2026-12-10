@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>高齡友善坐姿復健互動 - 雙手伸展</title>
+  <!-- 載入 MediaPipe Pose 與繪圖工具 -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Microsoft JhengHei", sans-serif; }
+    body {
+      background-color: #121212;
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    h1 { font-size: 28px; color: #ffeb3b; margin-bottom: 12px; text-align: center; }
+    #status-bar {
+      width: 100%;
+      max-width: 800px;
+      background: #222;
+      border: 3px solid #ffeb3b;
+      border-radius: 16px;
+      padding: 16px 24px;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .big-text { font-size: 24px; font-weight: bold; }
+    .count-box { font-size: 32px; color: #00e676; font-weight: bold; }
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      max-width: 800px;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 4px solid #444;
+    }
+    video { display: none; }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      /* 水平鏡像，讓長輩像照鏡子一樣直覺 */
+      transform: scaleX(-1);
+    }
+    #btn-area { margin-top: 16px; display: flex; gap: 16px; }
+    button {
+      font-size: 24px;
+      font-weight: bold;
+      padding: 14px 32px;
+      border-radius: 12px;
+      border: none;
+      cursor: pointer;
+      background: #00e676;
+      color: #000;
+    }
+    button:active { transform: scale(0.97); }
+  </style>
+</head>
+<body>
+
+  <h1>坐姿上肢伸展：舉手碰光圈</h1>
+
+  <div id="status-bar">
+    <div id="guide-text" class="big-text">請坐在椅子上，點擊「開始練習」</div>
+    <div class="count-box">完成次數：<span id="score">0</span> 下</div>
+  </div>
+
+  <div class="canvas-container">
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas" width="800" height="600"></canvas>
+  </div>
+
+  <div id="btn-area">
+    <button id="start-btn">開始練習</button>
+  </div>
+
+  <script>
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const guideText = document.getElementById('guide-text');
+    const scoreSpan = document.getElementById('score');
+    const startBtn = document.getElementById('start-btn');
+
+    let isStarted = false;
+    let score = 0;
+    let targetSide = 'left'; // 輪流舉左手或右手
+    let holdFrames = 0;      // 停留在目標圈的幀數（防誤判）
+    const REQUIRED_HOLD = 12; // 約停留 0.4 秒即算達標
+
+    // 語音鼓勵函式（使用瀏覽器內建中文語音）
+    function speak(text) {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'zh-TW';
+        utter.rate = 0.9; // 語速稍慢，適合長輩
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    // 清脆提示音效（Web Audio API，不需外部音檔）
+    function playBeep() {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15);
+      gain.gain.setValueAtTime(0.2, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
+    }
+
+    function onResults(results) {
+      const w = canvasElement.width;
+      const h = canvasElement.height;
+
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, w, h);
+
+      // 繪製鏡頭畫面並稍微調暗，讓骨架與目標圈更清楚
+      canvasCtx.drawImage(results.image, 0, 0, w, h);
+      canvasCtx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      canvasCtx.fillRect(0, 0, w, h);
+
+      if (results.poseLandmarks) {
+        const lm = results.poseLandmarks;
+
+        // 畫出高對比骨架線條
+        drawConnectors(canvasCtx, lm, POSE_CONNECTIONS, { color: '#00e676', lineWidth: 5 });
+        drawLandmarks(canvasCtx, lm, { color: '#ffeb3b', lineWidth: 2, radius: 6 });
+
+        if (isStarted) {
+          // 取得肩膀與手腕座標（MediaPipe 原始座標：11左肩、12右肩、15左手腕、16右手腕）
+          const leftShoulder = lm[11];
+          const rightShoulder = lm[12];
+          const leftWrist = lm[15];
+          const rightWrist = lm[16];
+
+          // 放寬高度門檻：只要比肩膀高一點點（y 座標比肩膀小 0.08）即設定為目標高度
+          const targetY = ((leftShoulder.y + rightShoulder.y) / 2 - 0.12) * h;
+          // 因為 canvas 有水平翻轉，畫面上視覺「左側」對應原始 x 較大處
+          const targetX = (targetSide === 'left') ? w * 0.72 : w * 0.28;
+          const activeWrist = (targetSide === 'left') ? leftWrist : rightWrist;
+
+          const wx = activeWrist.x * w;
+          const wy = activeWrist.y * h;
+          const dist = Math.hypot(wx - targetX, wy - targetY);
+          const radius = 65; // 大目標圈，提高容錯率
+
+          // 繪製目標光圈
+          canvasCtx.beginPath();
+          canvasCtx.arc(targetX, targetY, radius, 0, 2 * Math.PI);
+          canvasCtx.fillStyle = dist < radius ? 'rgba(0, 230, 118, 0.5)' : 'rgba(255, 235, 59, 0.35)';
+          canvasCtx.fill();
+          canvasCtx.lineWidth = 6;
+          canvasCtx.strokeStyle = dist < radius ? '#00e676' : '#ffeb3b';
+          canvasCtx.stroke();
+
+          // 判定是否碰觸並停留
+          if (dist < radius) {
+            holdFrames++;
+            if (holdFrames >= REQUIRED_HOLD) {
+              score++;
+              scoreSpan.textContent = score;
+              playBeep();
+              holdFrames = 0;
+              targetSide = (targetSide === 'left') ? 'right' : 'left';
+              const nextHandText = (targetSide === 'left') ? '左手' : '右手';
+              guideText.textContent = `很好！換舉起「${nextHandText}」碰黃色光圈`;
+              speak(`很好！完成${score}下，換舉${nextHandText}`);
+            }
+          } else {
+            holdFrames = Math.max(0, holdFrames - 1);
+          }
+        }
+      }
+      canvasCtx.restore();
+    }
+
+    const pose = new Pose({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+    });
+
+    pose.setOptions({
+      modelComplexity: 1,
+      smoothLandmarks: true, // 開啟骨架平滑濾波，減少畫面抖動
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+    pose.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        await pose.send({ image: videoElement });
+      },
+      width: 800,
+      height: 600
+    });
+
+    startBtn.addEventListener('click', () => {
+      if (!isStarted) {
+        isStarted = true;
+        score = 0;
+        scoreSpan.textContent = '0';
+        startBtn.textContent = '重新開始';
+        guideText.textContent = '請舉起「左手」碰黃色光圈';
+        speak('開始練習，請坐穩，舉起左手碰光圈');
+        camera.start();
+      } else {
+        score = 0;
+        scoreSpan.textContent = '0';
+        targetSide = 'left';
+        guideText.textContent = '已重置，請舉起「左手」碰黃色光圈';
+        speak('重新開始，請舉起左手');
+      }
+    });
+  </script>
+</body>
+</html>
