@@ -1,0 +1,1415 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>樂活坐姿復健互動館｜高齡友善骨架辨識</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Google Fonts Noto Sans TC 確保高齡閱讀清晰 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+
+  <style>
+    /* 全域高齡友善排版與觸控優化 */
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+      background-color: #FAF7F0; /* 溫暖柔和米白背景 */
+      color: #133B3A; /* 深藍綠高對比文字 */
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    /* 影像與骨架畫布容器 */
+    .stage-container {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      max-height: 68vh;
+      background: #1A2E2D;
+      border-radius: 1.5rem;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(19, 59, 58, 0.18);
+      border: 4px solid #133B3A;
+    }
+
+    @media (max-width: 768px) {
+      .stage-container {
+        aspect-ratio: 4 / 3;
+        max-height: 56vh;
+      }
+    }
+
+    #webcam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* 水平鏡像翻轉，如同照鏡子 */
+      filter: brightness(0.68) contrast(1.05) saturate(0.85); /* 調暗背景讓螢光骨架更清晰 */
+    }
+
+    #outputCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: pointer;
+    }
+
+    /* 防跌倒安全警告邊框閃爍動畫 */
+    @keyframes safetyPulse {
+      0%, 100% {
+        box-shadow: inset 0 0 0 0 rgba(245, 158, 11, 0);
+      }
+      50% {
+        box-shadow: inset 0 0 0 18px rgba(245, 158, 11, 0.88);
+      }
+    }
+
+    .safety-warning-active {
+      animation: safetyPulse 0.8s infinite;
+    }
+
+    /* 大按鈕按壓回饋 */
+    .senior-btn {
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.2s ease;
+    }
+    .senior-btn:active {
+      transform: scale(0.97);
+    }
+
+    /* 自訂捲軸 */
+    ::-webkit-scrollbar {
+      width: 10px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #EFECE4;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #8FA8A6;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between">
+
+  <!-- 頂部導覽列：超大字體與清晰狀態 -->
+  <header class="w-full bg-[#133B3A] text-[#FAF7F0] px-4 py-3 sm:px-8 sm:py-4 shadow-md">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="text-3xl sm:text-4xl" aria-hidden="true">🌿</span>
+        <div>
+          <h1 class="text-2xl sm:text-3xl font-black tracking-wide leading-tight">樂活坐姿復健互動館</h1>
+          <p class="text-base sm:text-lg text-[#CBE4E2] font-medium">高齡友善・坐姿防跌・日常功能訓練</p>
+        </div>
+      </div>
+
+      <!-- 右側控制按鈕群：語音開關、模式切換、重新校準 -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <button id="btnToggleVoice" class="senior-btn bg-[#225E5C] hover:bg-[#2C7572] text-white px-4 py-3 rounded-2xl text-lg sm:text-xl font-bold flex items-center gap-2 border-2 border-[#7CC4C0]">
+          <span id="voiceIcon">🔊</span>
+          <span id="voiceLabel">語音開啟</span>
+        </button>
+
+        <button id="btnToggleSimMode" class="senior-btn bg-[#D97706] hover:bg-[#B45309] text-white px-4 py-3 rounded-2xl text-lg sm:text-xl font-bold flex items-center gap-2 shadow">
+          <span id="modeIcon">📷</span>
+          <span id="modeLabel">啟動攝影機</span>
+        </button>
+
+        <button id="btnRecalibrate" class="senior-btn bg-[#FAF7F0] hover:bg-[#E5E0D5] text-[#133B3A] px-4 py-3 rounded-2xl text-lg sm:text-xl font-bold flex items-center gap-2 shadow">
+          <span>🎯</span>
+          <span>重新校準</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要互動區 -->
+  <main class="flex-1 w-full max-w-6xl mx-auto px-4 py-4 sm:px-6 sm:py-5 flex flex-col gap-4">
+
+    <!-- 關卡選擇卡片列（坐姿可完成・日常功能導向） -->
+    <section aria-label="選擇復健運動項目" class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+      <button data-game="fruit" class="game-tab senior-btn text-left p-4 rounded-2xl border-4 border-[#133B3A] bg-[#133B3A] text-[#FAF7F0] shadow-md flex items-center gap-4">
+        <span class="text-4xl sm:text-5xl bg-white/15 p-3 rounded-2xl">🍎</span>
+        <div>
+          <div class="text-xl sm:text-2xl font-black">1. 伸手摘果實</div>
+          <div class="text-base sm:text-lg text-[#CBE4E2] font-medium mt-0.5">穿衣伸展・拿高處物品</div>
+        </div>
+      </button>
+
+      <button data-game="penguin" class="game-tab senior-btn text-left p-4 rounded-2xl border-4 border-[#133B3A] bg-white text-[#133B3A] hover:bg-[#F0ECE1] shadow-sm flex items-center gap-4">
+        <span class="text-4xl sm:text-5xl bg-[#E6F2F1] p-3 rounded-2xl">🐧</span>
+        <div>
+          <div class="text-xl sm:text-2xl font-black">2. 企鵝平衡島</div>
+          <div class="text-base sm:text-lg text-[#3D6664] font-medium mt-0.5">坐姿重心・防跌核心穩定</div>
+        </div>
+      </button>
+
+      <button data-game="leaves" class="game-tab senior-btn text-left p-4 rounded-2xl border-4 border-[#133B3A] bg-white text-[#133B3A] hover:bg-[#F0ECE1] shadow-sm flex items-center gap-4">
+        <span class="text-4xl sm:text-5xl bg-[#E6F2F1] p-3 rounded-2xl">🍂</span>
+        <div>
+          <div class="text-xl sm:text-2xl font-black">3. 坐姿踩落葉</div>
+          <div class="text-base sm:text-lg text-[#3D6664] font-medium mt-0.5">抬腿訓練・跨門檻防絆倒</div>
+        </div>
+      </button>
+    </section>
+
+    <!-- 狀態儀表板（超大字體・單一焦點） -->
+    <section class="bg-white border-4 border-[#133B3A] rounded-2xl p-4 sm:px-6 sm:py-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <!-- 語音／文字大提示欄 -->
+      <div class="flex items-center gap-3 flex-1 min-w-[260px]">
+        <span id="statusBadge" class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#E6F2F1] text-2xl sm:text-3xl shrink-0">💬</span>
+        <div>
+          <div class="text-sm sm:text-base font-bold text-[#4A7573]">動作引導提示</div>
+          <div id="promptText" class="text-xl sm:text-2xl font-black text-[#133B3A] leading-snug">
+            請坐穩在有靠背的椅子上，點選「啟動攝影機」或直接用滑鼠體驗！
+          </div>
+        </div>
+      </div>
+
+      <!-- 目標次數選擇與目前進度 -->
+      <div class="flex items-center gap-4 sm:gap-6 ml-auto">
+        <div class="flex items-center gap-2 bg-[#FAF7F0] p-2 rounded-2xl border-2 border-[#CBD5E1]">
+          <span class="text-base sm:text-lg font-bold px-2">目標：</span>
+          <button data-target="5" class="target-btn senior-btn px-3 py-2 rounded-xl text-lg sm:text-xl font-black bg-white text-[#133B3A] border-2 border-[#133B3A]">5次</button>
+          <button data-target="10" class="target-btn senior-btn px-3 py-2 rounded-xl text-lg sm:text-xl font-black bg-[#133B3A] text-white border-2 border-[#133B3A]">10次</button>
+        </div>
+
+        <div class="bg-[#133B3A] text-[#FAF7F0] px-5 py-3 rounded-2xl text-center min-w-[140px]">
+          <div class="text-sm sm:text-base text-[#CBE4E2] font-bold">已完成次數</div>
+          <div class="text-3xl sm:text-4xl font-black tracking-wider">
+            <span id="scoreCount" class="text-[#FDE047]">0</span>
+            <span class="text-xl sm:text-2xl text-[#CBE4E2]"> / <span id="targetCountDisplay">10</span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 互動主舞台（攝影機 + 螢光骨架 + 遊戲目標） -->
+    <section id="stageWrapper" class="stage-container">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="outputCanvas"></canvas>
+
+      <!-- 左上角模式標籤 -->
+      <div class="absolute top-3 left-3 sm:top-4 sm:left-4 z-10 flex flex-wrap items-center gap-2">
+        <span id="trackingStatusPill" class="bg-black/75 text-[#FDE047] border-2 border-[#FDE047] px-4 py-2 rounded-full text-base sm:text-lg font-bold backdrop-blur-sm">
+          🟡 目前為「模擬體驗模式」（移動滑鼠或點擊畫面即可互動）
+        </span>
+      </div>
+
+      <!-- 防跌倒安全警示浮動橫幅 -->
+      <div id="safetyBanner" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-[#D97706] text-white border-4 border-white px-6 py-3 rounded-2xl shadow-2xl text-xl sm:text-2xl font-black whitespace-nowrap">
+        ⚠️ 小心傾倒！請坐穩靠背，動作放慢
+      </div>
+
+      <!-- 5秒坐姿校準覆蓋層 -->
+      <div id="calibrationOverlay" class="hidden absolute inset-0 z-20 bg-[#133B3A]/85 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 text-white">
+        <div class="text-5xl sm:text-6xl mb-3">🪑</div>
+        <h2 class="text-2xl sm:text-4xl font-black text-[#FDE047] mb-2">自然坐姿安全校準中</h2>
+        <p class="text-xl sm:text-2xl font-bold max-w-xl mb-5 leading-relaxed">
+          請背靠椅背、雙腳平踩地面，保持自然放鬆坐姿
+        </p>
+        <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-full border-8 border-[#FDE047] flex items-center justify-center text-5xl sm:text-6xl font-black text-[#FDE047] bg-black/30 shadow-lg">
+          <span id="calibCountdown">5</span>
+        </div>
+      </div>
+
+      <!-- 模擬模式底部快捷控制列（方便無攝影機時體驗三種關卡） -->
+      <div id="simControls" class="absolute bottom-3 right-3 z-10 bg-black/70 backdrop-blur-sm text-white px-4 py-2.5 rounded-2xl border border-white/30 flex flex-wrap items-center gap-2 text-base sm:text-lg font-bold">
+        <span>模擬操作：</span>
+        <span id="simHintText" class="text-[#FDE047]">移動滑鼠舉手碰觸果實</span>
+      </div>
+    </section>
+
+    <!-- 底部安全須知與 MIT App Inventor 狀態列 -->
+    <footer class="bg-[#EFECE4] border-2 border-[#D5CFC0] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-base sm:text-lg text-[#2D5250] font-bold">
+      <div>🛡️ 安全守則：請使用穩固不滑動的椅子，若感到頭暈或痠痛請立即休息。</div>
+      <div id="appInventorStatus" class="text-sm sm:text-base text-[#5C7A78]">網頁獨立運行模式</div>
+    </footer>
+  </main>
+
+  <!-- 回合完成成就獎牌彈窗 -->
+  <div id="resultModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#FAF7F0] border-8 border-[#133B3A] rounded-3xl max-w-xl w-full p-6 sm:p-8 text-center shadow-2xl">
+      <div class="text-7xl sm:text-8xl mb-3">🏆</div>
+      <h2 class="text-3xl sm:text-4xl font-black text-[#133B3A] mb-2">太棒了！完成今日訓練</h2>
+      <p id="resultGameName" class="text-xl sm:text-2xl font-bold text-[#2C7572] mb-6">伸手摘果實（穿衣伸展訓練）</p>
+
+      <div class="grid grid-cols-2 gap-4 mb-6">
+        <div class="bg-white border-4 border-[#133B3A] rounded-2xl p-4">
+          <div class="text-base sm:text-lg font-bold text-[#4A7573]">完成次數</div>
+          <div id="resultReps" class="text-3xl sm:text-4xl font-black text-[#133B3A] mt-1">10 次</div>
+        </div>
+        <div class="bg-white border-4 border-[#133B3A] rounded-2xl p-4">
+          <div class="text-base sm:text-lg font-bold text-[#4A7573]">坐姿安全穩定度</div>
+          <div id="resultStability" class="text-3xl sm:text-4xl font-black text-[#15803D] mt-1">100%</div>
+        </div>
+      </div>
+
+      <p id="resultEncouragement" class="text-xl sm:text-2xl font-bold text-[#133B3A] bg-[#E6F2F1] p-4 rounded-2xl mb-6 leading-relaxed">
+        您的肩膀活動度與坐姿穩定度都表現得非常出色，每天進步一點點！
+      </p>
+
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button id="btnPlayAgain" class="senior-btn flex-1 bg-[#133B3A] hover:bg-[#1E5452] text-white py-4 px-6 rounded-2xl text-2xl font-black shadow-lg">
+          🔄 再玩一次
+        </button>
+        <button id="btnNextGame" class="senior-btn flex-1 bg-[#D97706] hover:bg-[#B45309] text-white py-4 px-6 rounded-2xl text-2xl font-black shadow-lg">
+          ➡️ 換下一個運動
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 核心互動邏輯：MediaPipe PoseLandmarker + EMA 濾波 + 語音音效 + 三大復健關卡 -->
+  <script type="module">
+    import {
+      PoseLandmarker,
+      FilesetResolver
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+    // =========================================================================
+    // 1. 全域狀態與高齡友善參數設定
+    // =========================================================================
+    const state = {
+      currentGame: "fruit", // 'fruit' | 'penguin' | 'leaves'
+      targetReps: 10,
+      score: 0,
+      isCameraActive: false,
+      isModelLoaded: false,
+      poseLandmarker: null,
+      voiceEnabled: true,
+      isCalibrating: false,
+      isCompleted: false,
+
+      // 坐姿基準線校準數據（5秒採樣平均）
+      calibration: {
+        isCalibrated: false,
+        shoulderMidY: 0.42,
+        shoulderTiltDeg: 0,
+        leftKneeY: 0.78,
+        rightKneeY: 0.78,
+        armSpan: 0.28,
+        samples: []
+      },
+
+      // 防跌倒安全監測統計
+      safety: {
+        warningActive: false,
+        warningCount: 0,
+        lastWarningTime: 0
+      },
+
+      // EMA 指數移動平均平滑濾波後的關鍵點座標（消除骨架抖動）
+      smoothedLandmarks: null,
+      emaAlpha: 0.35, // 越小越平滑，0.35 兼顧即時性與高齡視覺穩定
+
+      // 模擬體驗模式指標座標（無攝影機時可用滑鼠或觸控體驗）
+      simPointer: {
+        x: 0.5,
+        y: 0.5,
+        activeSide: "left", // 用於模擬踏步左右腳切換
+        simTiltDeg: 0
+      },
+
+      // 關卡專屬狀態
+      gameData: {
+        // 關卡 A：伸手摘果實
+        fruit: {
+          side: "left", // 'left' | 'right'（鏡像畫面上的左右側）
+          emoji: "🍎",
+          x: 0.28,
+          y: 0.28,
+          holdProgress: 0 // 0 ~ 1（停頓 0.35 秒即觸發，減少誤觸）
+        },
+        // 關卡 B：企鵝平衡島
+        penguin: {
+          penguinX: 0.5,
+          starX: 0.32,
+          holdProgress: 0
+        },
+        // 關卡 C：坐姿踩落葉
+        leaves: {
+          targetFoot: "left", // 'left' | 'right'
+          leafY: 0.55,
+          cooldownUntil: 0,
+          leftSimLift: 0,
+          rightSimLift: 0
+        }
+      }
+    };
+
+    // DOM 元素參照
+    const videoEl = document.getElementById("webcam");
+    const canvasEl = document.getElementById("outputCanvas");
+    const ctx = canvasEl.getContext("2d");
+    const stageWrapper = document.getElementById("stageWrapper");
+    const promptTextEl = document.getElementById("promptText");
+    const scoreCountEl = document.getElementById("scoreCount");
+    const targetCountDisplayEl = document.getElementById("targetCountDisplay");
+    const safetyBannerEl = document.getElementById("safetyBanner");
+    const calibrationOverlayEl = document.getElementById("calibrationOverlay");
+    const calibCountdownEl = document.getElementById("calibCountdown");
+    const trackingStatusPillEl = document.getElementById("trackingStatusPill");
+    const simControlsEl = document.getElementById("simControls");
+    const simHintTextEl = document.getElementById("simHintText");
+    const resultModalEl = document.getElementById("resultModal");
+
+    // =========================================================================
+    // 2. Web Audio API 清脆音效與中文語音合成（無需外部音檔）
+    // =========================================================================
+    let audioCtx = null;
+    let lastSpokenText = "";
+    let lastSpokenTime = 0;
+
+    function initAudioContext() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+        }
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    // 播放清脆正向音效（叮咚和弦 / 提示音）
+    function playTone(type = "success") {
+      try {
+        initAudioContext();
+        if (!audioCtx) return;
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        if (type === "success") {
+          // 悅耳高音叮咚
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(587.33, now); // D5
+          osc.frequency.setValueAtTime(880.0, now + 0.12); // A5
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.46);
+        } else if (type === "warning") {
+          // 溫和低頻提醒音
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(330, now);
+          osc.frequency.setValueAtTime(261.63, now + 0.15);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.42);
+        } else if (type === "tick") {
+          // 倒數滴答聲
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(523.25, now);
+          gain.gain.setValueAtTime(0.12, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.16);
+        } else if (type === "fanfare") {
+          // 過關慶祝三和弦
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((freq, idx) => {
+            const o = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            o.type = "sine";
+            o.frequency.setValueAtTime(freq, now + idx * 0.12);
+            g.gain.setValueAtTime(0.2, now + idx * 0.12);
+            g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.5);
+            o.connect(g);
+            g.connect(audioCtx.destination);
+            o.start(now + idx * 0.12);
+            o.stop(now + idx * 0.12 + 0.52);
+          });
+        }
+      } catch (e) {
+        // 忽略自動播放限制錯誤
+      }
+    }
+
+    // 高齡友善語音鼓勵（防重複洗頻保護）
+    function speak(text, force = false) {
+      promptTextEl.textContent = text;
+      if (!state.voiceEnabled || !("speechSynthesis" in window)) return;
+
+      const now = Date.now();
+      if (!force && text === lastSpokenText && now - lastSpokenTime < 3800) {
+        return;
+      }
+
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "zh-TW";
+        utterance.rate = 0.92; // 語速略慢，讓長輩聽得清楚
+        utterance.pitch = 1.05;
+        window.speechSynthesis.speak(utterance);
+        lastSpokenText = text;
+        lastSpokenTime = now;
+      } catch (err) {
+        // 忽略語音合成異常
+      }
+    }
+
+    // =========================================================================
+    // 3. MIT App Inventor WebViewer 串接介面（安全判斷避免瀏覽器報錯）
+    // =========================================================================
+    function notifyAppInventor(eventType, extra = {}) {
+      try {
+        const payload = JSON.stringify({
+          event: eventType,
+          game: state.currentGame,
+          score: state.score,
+          target: state.targetReps,
+          calibrated: state.calibration.isCalibrated,
+          safetyWarnings: state.safety.warningCount,
+          timestamp: Date.now(),
+          ...extra
+        });
+
+        if (window.AppInventor && typeof window.AppInventor.setWebViewString === "function") {
+          window.AppInventor.setWebViewString(payload);
+        }
+      } catch (err) {
+        // 非 App Inventor 環境時安全略過
+      }
+    }
+
+    if (window.AppInventor && typeof window.AppInventor.setWebViewString === "function") {
+      document.getElementById("appInventorStatus").textContent = "🟢 已連線至 App Inventor";
+    }
+
+    // =========================================================================
+    // 4. MediaPipe PoseLandmarker 初始化與前鏡頭啟動
+    // =========================================================================
+    async function initPoseLandmarker() {
+      if (state.poseLandmarker) return true;
+      try {
+        trackingStatusPillEl.textContent = "⏳ 正在載入 AI 骨架辨識模型，請稍候...";
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        );
+        state.poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.5,
+          minPosePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+        state.isModelLoaded = true;
+        return true;
+      } catch (error) {
+        console.warn("MediaPipe 模型載入失敗，自動切換為模擬體驗模式：", error);
+        trackingStatusPillEl.textContent = "🟡 模型離線，已切換為「模擬體驗模式」";
+        return false;
+      }
+    }
+
+    async function startCamera() {
+      initAudioContext();
+      const loaded = await initPoseLandmarker();
+      if (!loaded) return;
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await videoEl.play();
+
+        state.isCameraActive = true;
+        document.getElementById("modeIcon").textContent = "🟢";
+        document.getElementById("modeLabel").textContent = "攝影機運作中";
+        trackingStatusPillEl.textContent = "🟢 攝影機骨架追蹤中（螢光黃線條）";
+        simControlsEl.classList.add("hidden");
+
+        // 啟動攝影機後自動進入 5 秒自然坐姿校準
+        startCalibration();
+      } catch (err) {
+        console.warn("無法存取攝影機，維持模擬模式：", err);
+        speak("找不到攝影機或權限未開啟，已為您切換成滑鼠模擬體驗模式！", true);
+        trackingStatusPillEl.textContent = "🟡 無攝影機權限，目前為「模擬體驗模式」";
+      }
+    }
+
+    function stopCamera() {
+      if (videoEl.srcObject) {
+        videoEl.srcObject.getTracks().forEach((t) => t.stop());
+        videoEl.srcObject = null;
+      }
+      state.isCameraActive = false;
+      state.smoothedLandmarks = null;
+      document.getElementById("modeIcon").textContent = "📷";
+      document.getElementById("modeLabel").textContent = "啟動攝影機";
+      trackingStatusPillEl.textContent = "🟡 目前為「模擬體驗模式」（移動滑鼠或點擊畫面即可互動）";
+      simControlsEl.classList.remove("hidden");
+    }
+
+    // =========================================================================
+    // 5. 5 秒自然坐姿校準流程（記錄個人舒適基準線）
+    // =========================================================================
+    let calibTimerId = null;
+
+    function startCalibration() {
+      initAudioContext();
+      if (calibTimerId) clearInterval(calibTimerId);
+
+      state.isCalibrating = true;
+      state.calibration.samples = [];
+      let sec = 5;
+      calibCountdownEl.textContent = sec;
+      calibrationOverlayEl.classList.remove("hidden");
+      speak("請背靠椅背自然坐好，我們先進行五秒坐姿校準。", true);
+
+      calibTimerId = setInterval(() => {
+        sec -= 1;
+        if (sec > 0) {
+          calibCountdownEl.textContent = sec;
+          playTone("tick");
+        } else {
+          clearInterval(calibTimerId);
+          finishCalibration();
+        }
+      }, 1000);
+    }
+
+    function finishCalibration() {
+      state.isCalibrating = false;
+      calibrationOverlayEl.classList.add("hidden");
+
+      const samples = state.calibration.samples;
+      if (samples.length > 0) {
+        const avg = samples.reduce(
+          (acc, s) => {
+            acc.shoulderMidY += s.shoulderMidY;
+            acc.shoulderTiltDeg += s.shoulderTiltDeg;
+            acc.leftKneeY += s.leftKneeY;
+            acc.rightKneeY += s.rightKneeY;
+            acc.armSpan += s.armSpan;
+            return acc;
+          },
+          { shoulderMidY: 0, shoulderTiltDeg: 0, leftKneeY: 0, rightKneeY: 0, armSpan: 0 }
+        );
+        const n = samples.length;
+        state.calibration.shoulderMidY = avg.shoulderMidY / n;
+        state.calibration.shoulderTiltDeg = avg.shoulderTiltDeg / n;
+        state.calibration.leftKneeY = avg.leftKneeY / n;
+        state.calibration.rightKneeY = avg.rightKneeY / n;
+        state.calibration.armSpan = Math.max(0.18, avg.armSpan / n);
+      } else {
+        // 模擬模式預設基準值
+        state.calibration.shoulderMidY = 0.44;
+        state.calibration.shoulderTiltDeg = 0;
+        state.calibration.leftKneeY = 0.78;
+        state.calibration.rightKneeY = 0.78;
+        state.calibration.armSpan = 0.28;
+      }
+
+      state.calibration.isCalibrated = true;
+      playTone("success");
+      resetGameProgress(false);
+      notifyAppInventor("CALIBRATED");
+      speak("校準完成！我們開始今天的運動吧！", true);
+    }
+
+    // =========================================================================
+    // 6. EMA 平滑濾波與生物力學角度計算
+    // =========================================================================
+    function applyEmaFilter(rawLandmarks) {
+      // 轉換為水平鏡像座標（x 翻轉為 1 - x，與畫面視覺一致）
+      const mirrored = rawLandmarks.map((pt) => ({
+        x: 1 - pt.x,
+        y: pt.y,
+        z: pt.z,
+        visibility: pt.visibility ?? 1
+      }));
+
+      if (!state.smoothedLandmarks) {
+        state.smoothedLandmarks = mirrored;
+        return mirrored;
+      }
+
+      const alpha = state.emaAlpha;
+      state.smoothedLandmarks = mirrored.map((pt, i) => {
+        const prev = state.smoothedLandmarks[i];
+        return {
+          x: prev.x * (1 - alpha) + pt.x * alpha,
+          y: prev.y * (1 - alpha) + pt.y * alpha,
+          z: prev.z * (1 - alpha) + pt.z * alpha,
+          visibility: pt.visibility
+        };
+      });
+
+      return state.smoothedLandmarks;
+    }
+
+    // 計算三點夾角（度數 0~180）
+    function calcAngle(a, b, c) {
+      const ab = { x: a.x - b.x, y: a.y - b.y };
+      const cb = { x: c.x - b.x, y: c.y - b.y };
+      const dot = ab.x * cb.x + ab.y * cb.y;
+      const magAB = Math.hypot(ab.x, ab.y);
+      const magCB = Math.hypot(cb.x, cb.y);
+      if (magAB === 0 || magCB === 0) return 0;
+      const cosTheta = Math.min(1, Math.max(-1, dot / (magAB * magCB)));
+      return (Math.acos(cosTheta) * 180) / Math.PI;
+    }
+
+    // 觸發防跌倒安全警示
+    function triggerSafetyWarning(message) {
+      const now = Date.now();
+      state.safety.warningActive = true;
+      stageWrapper.classList.add("safety-warning-active");
+      safetyBannerEl.textContent = `⚠️ ${message}`;
+      safetyBannerEl.classList.remove("hidden");
+
+      if (now - state.safety.lastWarningTime > 3200) {
+        state.safety.warningCount += 1;
+        state.safety.lastWarningTime = now;
+        playTone("warning");
+        speak(message, true);
+      }
+    }
+
+    function clearSafetyWarning() {
+      if (state.safety.warningActive) {
+        state.safety.warningActive = false;
+        stageWrapper.classList.remove("safety-warning-active");
+        safetyBannerEl.classList.add("hidden");
+      }
+    }
+
+    // =========================================================================
+    // 7. 遊戲邏輯更新（三大日常功能與防跌倒關卡）
+    // =========================================================================
+    function addScore(encouragementMsg) {
+      if (state.isCompleted || state.isCalibrating) return;
+
+      state.score += 1;
+      scoreCountEl.textContent = state.score;
+      playTone("success");
+      notifyAppInventor("REP_COMPLETED");
+
+      if (state.score >= state.targetReps) {
+        completeRound();
+      } else {
+        const remain = state.targetReps - state.score;
+        speak(`${encouragementMsg} 完成 ${state.score} 下囉，還差 ${remain} 下！`);
+      }
+    }
+
+    function completeRound() {
+      state.isCompleted = true;
+      playTone("fanfare");
+      notifyAppInventor("ROUND_COMPLETED");
+
+      const gameTitles = {
+        fruit: "伸手摘果實（穿衣伸展與拿高處物品）",
+        penguin: "企鵝平衡島（坐姿重心與防跌核心）",
+        leaves: "坐姿踩落葉（下肢抬腿防絆倒訓練）"
+      };
+
+      const stabilityPct = Math.max(85, 100 - state.safety.warningCount * 3);
+      document.getElementById("resultGameName").textContent = gameTitles[state.currentGame];
+      document.getElementById("resultReps").textContent = `${state.score} 次`;
+      document.getElementById("resultStability").textContent = `${stabilityPct}%`;
+      document.getElementById("resultEncouragement").textContent =
+        stabilityPct >= 95
+          ? "您的坐姿非常穩健，動作流暢又有力，是最棒的健康模範！"
+          : "您順利完成了所有訓練！記得保持坐穩靠背，循序漸進會越來越穩喔！";
+
+      resultModalEl.classList.remove("hidden");
+      speak("太棒了！您已經完成今天的復健目標，給自己拍拍手！", true);
+    }
+
+    function resetGameProgress(announce = true) {
+      state.score = 0;
+      state.isCompleted = false;
+      state.safety.warningCount = 0;
+      clearSafetyWarning();
+      scoreCountEl.textContent = "0";
+      targetCountDisplayEl.textContent = state.targetReps;
+      resultModalEl.classList.add("hidden");
+
+      // 重置關卡初始目標
+      spawnNextFruit();
+      state.gameData.penguin.penguinX = 0.5;
+      state.gameData.penguin.starX = 0.32;
+      state.gameData.penguin.holdProgress = 0;
+      state.gameData.leaves.targetFoot = "left";
+      state.gameData.leaves.leafY = 0.55;
+
+      updateSimHint();
+      if (announce) {
+        const introMap = {
+          fruit: "伸手摘果實：請輪流舉起左右手碰觸上方的蘋果，身體坐穩靠背喔！",
+          penguin: "企鵝平衡島：請坐穩椅子，身體輕輕左右微傾，帶小企鵝接星星！",
+          leaves: "坐姿踩落葉：請輪流抬起左腳與右腳，踩踏螢幕下方的金黃落葉！"
+        };
+        speak(introMap[state.currentGame], true);
+      }
+    }
+
+    function spawnNextFruit() {
+      const f = state.gameData.fruit;
+      f.side = f.side === "left" ? "right" : "left";
+      f.emoji = f.side === "left" ? "🍎" : "🍊";
+      // 根據校準後的肩膀高度動態調整果實位置（高齡容錯 75% 舒適高度）
+      const comfortableReachY = Math.max(0.18, state.calibration.shoulderMidY - 0.18);
+      f.x = f.side === "left" ? 0.26 : 0.74;
+      f.y = comfortableReachY;
+      f.holdProgress = 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // 核心骨架數據解析與關卡判定
+    // -------------------------------------------------------------------------
+    function processPoseData(landmarks) {
+      // MediaPipe 關鍵點索引：
+      // 11:左肩, 12:右肩, 13:左肘, 14:右肘, 15:左手腕, 16:右手腕
+      // 23:左髖, 24:右髖, 25:左膝, 26:右膝
+      const lShoulder = landmarks[11];
+      const rShoulder = landmarks[12];
+      const lElbow = landmarks[13];
+      const rElbow = landmarks[14];
+      const lWrist = landmarks[15];
+      const rWrist = landmarks[16];
+      const lHip = landmarks[23];
+      const rHip = landmarks[24];
+      const lKnee = landmarks[25];
+      const rKnee = landmarks[26];
+
+      const shoulderMidX = (lShoulder.x + rShoulder.x) / 2;
+      const shoulderMidY = (lShoulder.y + rShoulder.y) / 2;
+      const hipMidX = (lHip.x + rHip.x) / 2;
+      const hipMidY = (lHip.y + rHip.y) / 2;
+
+      // 雙肩連線傾斜角度（度）
+      const rawTiltRad = Math.atan2(rShoulder.y - lShoulder.y, rShoulder.x - lShoulder.x);
+      const shoulderTiltDeg = (rawTiltRad * 180) / Math.PI;
+      const armSpan = Math.hypot(rShoulder.x - lShoulder.x, rShoulder.y - lShoulder.y);
+
+      // 若正在進行 5 秒校準，收集樣本
+      if (state.isCalibrating) {
+        state.calibration.samples.push({
+          shoulderMidY,
+          shoulderTiltDeg,
+          leftKneeY: lKnee.y,
+          rightKneeY: rKnee.y,
+          armSpan
+        });
+        return;
+      }
+
+      if (state.isCompleted) return;
+
+      // 相對於個人自然坐姿的側傾變化量
+      const relativeTiltDeg = shoulderTiltDeg - state.calibration.shoulderTiltDeg;
+      // 軀幹前傾／側移比例（防跌倒核心指標）
+      const torsoShiftX = Math.abs(shoulderMidX - hipMidX);
+
+      // === 關卡 A：伸手摘果實（穿衣與拿高處物品） ===
+      if (state.currentGame === "fruit") {
+        // 防跌倒安全偵測：限制大幅度前傾或側倒（要求坐穩靠背，手伸長就好）
+        if (Math.abs(relativeTiltDeg) > 18 || torsoShiftX > 0.16) {
+          triggerSafetyWarning("坐穩靠背，手伸長就好！");
+        } else {
+          clearSafetyWarning();
+        }
+
+        const f = state.gameData.fruit;
+        // 計算左右手腕距離果實光圈的距離
+        const distL = Math.hypot(lWrist.x - f.x, lWrist.y - f.y);
+        const distR = Math.hypot(rWrist.x - f.x, rWrist.y - f.y);
+        const minDist = Math.min(distL, distR);
+
+        // 計算肩－肘－腕夾角（高齡容錯：大於 115 度即認可伸展，不強求 180 度打直）
+        const activeAngle =
+          distL < distR
+            ? calcAngle(lShoulder, lElbow, lWrist)
+            : calcAngle(rShoulder, rElbow, rWrist);
+
+        if (minDist < 0.14 && activeAngle > 105) {
+          f.holdProgress += 0.08;
+          if (f.holdProgress >= 1) {
+            spawnNextFruit();
+            addScore("很好！手伸得很漂亮！");
+          }
+        } else {
+          f.holdProgress = Math.max(0, f.holdProgress - 0.04);
+        }
+      }
+
+      // === 關卡 B：企鵝平衡島（坐姿重心轉移與防跌核心） ===
+      else if (state.currentGame === "penguin") {
+        const p = state.gameData.penguin;
+        // 安全上限：傾斜超過 19 度即閃爍橘黃警示光圈
+        if (Math.abs(relativeTiltDeg) > 19) {
+          triggerSafetyWarning("慢一點，保持坐姿穩穩的！");
+        } else {
+          clearSafetyWarning();
+        }
+
+        // 將 -15度 ~ +15度 映射至舞台 0.18 ~ 0.82 範圍
+        const clampedTilt = Math.max(-16, Math.min(16, relativeTiltDeg));
+        const targetX = 0.5 + (clampedTilt / 16) * 0.34;
+        p.penguinX += (targetX - p.penguinX) * 0.15;
+
+        if (Math.abs(p.penguinX - p.starX) < 0.09 && Math.abs(relativeTiltDeg) <= 19) {
+          p.holdProgress += 0.07;
+          if (p.holdProgress >= 1) {
+            p.starX = p.starX < 0.5 ? 0.72 : 0.28;
+            p.holdProgress = 0;
+            addScore("重心控制得很穩喔！");
+          }
+        } else {
+          p.holdProgress = Math.max(0, p.holdProgress - 0.03);
+        }
+      }
+
+      // === 關卡 C：坐姿踩落葉（下肢抬腿防絆倒） ===
+      else if (state.currentGame === "leaves") {
+        // 防跌倒安全偵測：抬腿時上半身避免過度後仰或歪斜
+        if (Math.abs(relativeTiltDeg) > 18) {
+          triggerSafetyWarning("雙手扶穩椅子，慢慢抬腳就好！");
+        } else {
+          clearSafetyWarning();
+        }
+
+        const lv = state.gameData.leaves;
+        const now = Date.now();
+        if (now < lv.cooldownUntil) return;
+
+        // 偵測膝蓋相對於坐姿基準線的垂直抬升位移（y 越小代表越高）
+        const leftLift = state.calibration.leftKneeY - lKnee.y;
+        const rightLift = state.calibration.rightKneeY - rKnee.y;
+        const liftThreshold = 0.045; // 舒適抬腿門檻（約 5~8 公分）
+
+        if (lv.targetFoot === "left" && leftLift > liftThreshold) {
+          lv.targetFoot = "right";
+          lv.cooldownUntil = now + 650; // 防抖動冷卻 0.65 秒
+          addScore("左腳抬得很穩！");
+        } else if (lv.targetFoot === "right" && rightLift > liftThreshold) {
+          lv.targetFoot = "left";
+          lv.cooldownUntil = now + 650;
+          addScore("右腳很有力！");
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 無攝影機時的「模擬體驗模式」邏輯（滑鼠移動／點擊即可完整體驗）
+    // -------------------------------------------------------------------------
+    function processSimulationMode() {
+      if (state.isCalibrating || state.isCompleted) return;
+      const ptr = state.simPointer;
+
+      if (state.currentGame === "fruit") {
+        const f = state.gameData.fruit;
+        const dist = Math.hypot(ptr.x - f.x, ptr.y - f.y);
+        if (dist < 0.13) {
+          f.holdProgress += 0.08;
+          if (f.holdProgress >= 1) {
+            spawnNextFruit();
+            addScore("很好！手伸得很漂亮！");
+          }
+        } else {
+          f.holdProgress = Math.max(0, f.holdProgress - 0.04);
+        }
+      } else if (state.currentGame === "penguin") {
+        const p = state.gameData.penguin;
+        // 滑鼠左右位置模擬身體側傾
+        const simTilt = (ptr.x - 0.5) * 44; // 最邊緣達 ±22度可測試安全警告
+        if (Math.abs(simTilt) > 19) {
+          triggerSafetyWarning("慢一點，保持坐姿穩穩的！");
+        } else {
+          clearSafetyWarning();
+        }
+        p.penguinX += (Math.max(0.15, Math.min(0.85, ptr.x)) - p.penguinX) * 0.18;
+        if (Math.abs(p.penguinX - p.starX) < 0.09 && Math.abs(simTilt) <= 19) {
+          p.holdProgress += 0.07;
+          if (p.holdProgress >= 1) {
+            p.starX = p.starX < 0.5 ? 0.72 : 0.28;
+            p.holdProgress = 0;
+            addScore("重心控制得很穩喔！");
+          }
+        } else {
+          p.holdProgress = Math.max(0, p.holdProgress - 0.03);
+        }
+      } else if (state.currentGame === "leaves") {
+        const lv = state.gameData.leaves;
+        lv.leftSimLift = Math.max(0, lv.leftSimLift - 0.015);
+        lv.rightSimLift = Math.max(0, lv.rightSimLift - 0.015);
+      }
+    }
+
+    // =========================================================================
+    // 8. Canvas 繪圖引擎（高對比螢光骨架 + 大字體互動元素）
+    // =========================================================================
+    const POSE_CONNECTIONS = [
+      [11, 12], // 雙肩
+      [11, 13], [13, 15], // 左臂
+      [12, 14], [14, 16], // 右臂
+      [11, 23], [12, 24], // 軀幹兩側
+      [23, 24], // 骨盆
+      [23, 25], [25, 27], // 左腿
+      [24, 26], [26, 28]  // 右腿
+    ];
+
+    function renderFrame() {
+      // 自適應容器解析度
+      const rect = stageWrapper.getBoundingClientRect();
+      if (canvasEl.width !== Math.floor(rect.width) || canvasEl.height !== Math.floor(rect.height)) {
+        canvasEl.width = Math.floor(rect.width);
+        canvasEl.height = Math.floor(rect.height);
+      }
+
+      const W = canvasEl.width;
+      const H = canvasEl.height;
+      ctx.clearRect(0, 0, W, H);
+
+      // 1. 執行骨架推論或模擬模式運算
+      if (state.isCameraActive && state.poseLandmarker && videoEl.readyState >= 2) {
+        const results = state.poseLandmarker.detectForVideo(videoEl, performance.now());
+        if (results.landmarks && results.landmarks.length > 0) {
+          const smoothed = applyEmaFilter(results.landmarks[0]);
+          processPoseData(smoothed);
+        }
+      } else {
+        // 無攝影機時繪製柔和輔助背景格線，方便長輩對照
+        drawSimulationBackground(W, H);
+        processSimulationMode();
+      }
+
+      // 2. 繪製關卡互動目標
+      if (state.currentGame === "fruit") {
+        drawFruitGame(W, H);
+      } else if (state.currentGame === "penguin") {
+        drawPenguinGame(W, H);
+      } else if (state.currentGame === "leaves") {
+        drawLeavesGame(W, H);
+      }
+
+      // 3. 繪製高對比螢光黃／亮綠骨架連線與關鍵關節點
+      if (state.smoothedLandmarks) {
+        drawHighContrastSkeleton(state.smoothedLandmarks, W, H);
+      } else if (!state.isCameraActive) {
+        drawSimulatedUserAvatar(W, H);
+      }
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    function drawSimulationBackground(W, H) {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, "#1E3A38");
+      grad.addColorStop(1, "#122625");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // 繪製椅背與安全中線參考
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 12]);
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5, H * 0.15);
+      ctx.lineTo(W * 0.5, H * 0.9);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 繪製高對比螢光黃／亮綠人體骨架
+    function drawHighContrastSkeleton(landmarks, W, H) {
+      // 粗亮螢光黃連線
+      ctx.strokeStyle = "#FDE047";
+      ctx.lineWidth = Math.max(6, W * 0.007);
+      ctx.lineCap = "round";
+
+      POSE_CONNECTIONS.forEach(([i, j]) => {
+        const a = landmarks[i];
+        const b = landmarks[j];
+        if (!a || !b || a.visibility < 0.35 || b.visibility < 0.35) return;
+        ctx.beginPath();
+        ctx.moveTo(a.x * W, a.y * H);
+        ctx.lineTo(b.x * W, b.y * H);
+        ctx.stroke();
+      });
+
+      // 關鍵關節大圓點（手腕與膝蓋特別放大為螢光綠，方便長輩確認感應位置）
+      const keyIndices = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26];
+      keyIndices.forEach((idx) => {
+        const pt = landmarks[idx];
+        if (!pt || pt.visibility < 0.35) return;
+        const isEndEffector = [15, 16, 25, 26].includes(idx);
+        const radius = isEndEffector ? Math.max(14, W * 0.016) : Math.max(9, W * 0.01);
+
+        ctx.beginPath();
+        ctx.arc(pt.x * W, pt.y * H, radius, 0, Math.PI * 2);
+        ctx.fillStyle = isEndEffector ? "#4ADE80" : "#FDE047";
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#133B3A";
+        ctx.stroke();
+      });
+    }
+
+    // 無攝影機時的擬真虛擬骨架示意（隨滑鼠即時連動）
+    function drawSimulatedUserAvatar(W, H) {
+      const ptr = state.simPointer;
+      const cx = W * 0.5;
+      const shoulderY = H * 0.45;
+      const hipY = H * 0.72;
+
+      // 身體中軸與雙肩
+      let tiltOffset = 0;
+      if (state.currentGame === "penguin") {
+        tiltOffset = (ptr.x - 0.5) * W * 0.25;
+      }
+
+      const lShoulder = { x: cx - W * 0.11 + tiltOffset * 0.4, y: shoulderY - tiltOffset * 0.25 };
+      const rShoulder = { x: cx + W * 0.11 + tiltOffset * 0.4, y: shoulderY + tiltOffset * 0.25 };
+
+      // 模擬手腕跟隨滑鼠
+      const activeLeft = ptr.x < 0.5;
+      const lWrist =
+        state.currentGame === "fruit" && activeLeft
+          ? { x: ptr.x * W, y: ptr.y * H }
+          : { x: lShoulder.x - W * 0.04, y: hipY - H * 0.04 };
+      const rWrist =
+        state.currentGame === "fruit" && !activeLeft
+          ? { x: ptr.x * W, y: ptr.y * H }
+          : { x: rShoulder.x + W * 0.04, y: hipY - H * 0.04 };
+
+      // 模擬膝蓋抬升
+      const lv = state.gameData.leaves;
+      const lKneeY = hipY + H * 0.12 - lv.leftSimLift * H;
+      const rKneeY = hipY + H * 0.12 - lv.rightSimLift * H;
+
+      ctx.strokeStyle = "#FDE047";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+
+      // 畫軀幹與雙臂
+      ctx.beginPath();
+      ctx.moveTo(lShoulder.x, lShoulder.y);
+      ctx.lineTo(rShoulder.x, rShoulder.y);
+      ctx.moveTo(lShoulder.x, lShoulder.y);
+      ctx.lineTo(lWrist.x, lWrist.y);
+      ctx.moveTo(rShoulder.x, rShoulder.y);
+      ctx.lineTo(rWrist.x, rWrist.y);
+      // 畫大腿至膝蓋
+      ctx.moveTo(cx - W * 0.08, hipY);
+      ctx.lineTo(cx - W * 0.09, lKneeY);
+      ctx.moveTo(cx + W * 0.08, hipY);
+      ctx.lineTo(cx + W * 0.09, rKneeY);
+      ctx.stroke();
+
+      // 畫互動手腕／膝蓋螢光綠感應球
+      const highlights =
+        state.currentGame === "leaves"
+          ? [
+              { x: cx - W * 0.09, y: lKneeY },
+              { x: cx + W * 0.09, y: rKneeY }
+            ]
+          : [lWrist, rWrist];
+
+      highlights.forEach((pt) => {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 18, 0, Math.PI * 2);
+        ctx.fillStyle = "#4ADE80";
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#133B3A";
+        ctx.stroke();
+      });
+    }
+
+    // 繪製關卡 A：伸手摘果實
+    function drawFruitGame(W, H) {
+      const f = state.gameData.fruit;
+      const fx = f.x * W;
+      const fy = f.y * H;
+      const radius = Math.max(46, W * 0.06);
+
+      // 外圍發光光圈
+      ctx.beginPath();
+      ctx.arc(fx, fy, radius + 12, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.25)";
+      ctx.fill();
+
+      // 蓄力進度環
+      if (f.holdProgress > 0) {
+        ctx.beginPath();
+        ctx.arc(fx, fy, radius + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f.holdProgress);
+        ctx.strokeStyle = "#4ADE80";
+        ctx.lineWidth = 10;
+        ctx.stroke();
+      }
+
+      // 目標主圓盤
+      ctx.beginPath();
+      ctx.arc(fx, fy, radius, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(19, 59, 58, 0.85)";
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#FDE047";
+      ctx.stroke();
+
+      // 果實圖示與大字提示
+      ctx.font = `${Math.floor(radius * 1.15)}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(f.emoji, fx, fy);
+
+      ctx.font = `900 ${Math.max(20, Math.floor(W * 0.024))}px 'Noto Sans TC', sans-serif`;
+      ctx.fillStyle = "#FDE047";
+      ctx.fillText(f.side === "left" ? "舉左手碰這裡" : "舉右手碰這裡", fx, fy + radius + 28);
+    }
+
+    // 繪製關卡 B：企鵝平衡島
+    function drawPenguinGame(W, H) {
+      const p = state.gameData.penguin;
+      const trackY = H * 0.28;
+      const trackLeft = W * 0.16;
+      const trackWidth = W * 0.68;
+
+      // 安全綠色島嶼軌道
+      ctx.fillStyle = "rgba(74, 222, 128, 0.28)";
+      ctx.strokeStyle = "#4ADE80";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(trackLeft, trackY - 34, trackWidth, 68, 34);
+      ctx.fill();
+      ctx.stroke();
+
+      // 兩側警告危險區標示
+      ctx.fillStyle = "#F59E0B";
+      ctx.font = `900 ${Math.max(18, Math.floor(W * 0.02))}px 'Noto Sans TC', sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText("⚠️ 勿過度傾斜", trackLeft - 10, trackY - 48);
+      ctx.fillText("⚠️ 勿過度傾斜", trackLeft + trackWidth + 10, trackY - 48);
+
+      // 目標星星光圈
+      const sx = p.starX * W;
+      ctx.beginPath();
+      ctx.arc(sx, trackY, 38, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.35)";
+      ctx.fill();
+      if (p.holdProgress > 0) {
+        ctx.beginPath();
+        ctx.arc(sx, trackY, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.holdProgress);
+        ctx.strokeStyle = "#FDE047";
+        ctx.lineWidth = 8;
+        ctx.stroke();
+      }
+      ctx.font = "44px sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⭐", sx, trackY);
+
+      // 小企鵝角色
+      const px = p.penguinX * W;
+      ctx.font = "54px sans-serif";
+      ctx.fillText("🐧", px, trackY);
+    }
+
+    // 繪製關卡 C：坐姿踩落葉
+    function drawLeavesGame(W, H) {
+      const lv = state.gameData.leaves;
+      const leftX = W * 0.34;
+      const rightX = W * 0.66;
+      const padY = H * 0.82;
+      const radius = Math.max(46, W * 0.058);
+
+      const pads = [
+        { side: "left", x: leftX, label: "抬左腳踩葉子" },
+        { side: "right", x: rightX, label: "抬右腳踩葉子" }
+      ];
+
+      pads.forEach((pad) => {
+        const isActive = lv.targetFoot === pad.side;
+        ctx.beginPath();
+        ctx.arc(pad.x, padY, radius, 0, Math.PI * 2);
+        ctx.fillStyle = isActive ? "rgba(217, 119, 6, 0.88)" : "rgba(19, 59, 58, 0.55)";
+        ctx.fill();
+        ctx.lineWidth = isActive ? 6 : 3;
+        ctx.strokeStyle = isActive ? "#FDE047" : "#8FA8A6";
+        ctx.stroke();
+
+        ctx.font = `${Math.floor(radius * 1.1)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isActive ? "🍁" : "🍃", pad.x, padY);
+
+        if (isActive) {
+          ctx.font = `900 ${Math.max(20, Math.floor(W * 0.023))}px 'Noto Sans TC', sans-serif`;
+          ctx.fillStyle = "#FDE047";
+          ctx.fillText(pad.label, pad.x, padY - radius - 22);
+        }
+      });
+    }
+
+    // =========================================================================
+    // 9. UI 事件綁定與觸控／滑鼠模擬互動
+    // =========================================================================
+    function updateSimHint() {
+      const map = {
+        fruit: "移動滑鼠舉手碰觸上方蘋果／橘子",
+        penguin: "左右移動滑鼠模擬坐姿側傾接星星",
+        leaves: "點擊畫面左右側模擬輪流抬腳踩落葉"
+      };
+      simHintTextEl.textContent = map[state.currentGame];
+    }
+
+    // 畫布滑鼠與觸控互動（模擬模式）
+    function handlePointerMove(clientX, clientY) {
+      const rect = canvasEl.getBoundingClientRect();
+      state.simPointer.x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      state.simPointer.y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    }
+
+    canvasEl.addEventListener("mousemove", (e) => {
+      handlePointerMove(e.clientX, e.clientY);
+    });
+
+    canvasEl.addEventListener("touchmove", (e) => {
+      if (e.touches.length > 0) {
+        handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    canvasEl.addEventListener("click", (e) => {
+      initAudioContext();
+      handlePointerMove(e.clientX, e.clientY);
+
+      // 無攝影機時點擊畫布可直接觸發坐姿踩落葉模擬
+      if (!state.isCameraActive && state.currentGame === "leaves" && !state.isCompleted && !state.isCalibrating) {
+        const lv = state.gameData.leaves;
+        const clickLeft = state.simPointer.x < 0.5;
+        if (clickLeft && lv.targetFoot === "left") {
+          lv.leftSimLift = 0.12;
+          lv.targetFoot = "right";
+          addScore("左腳抬得很穩！");
+        } else if (!clickLeft && lv.targetFoot === "right") {
+          lv.rightSimLift = 0.12;
+          lv.targetFoot = "left";
+          addScore("右腳很有力！");
+        }
+      }
+    });
+
+    // 關卡切換按鈕
+    document.querySelectorAll(".game-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        initAudioContext();
+        const selected = btn.dataset.game;
+        state.currentGame = selected;
+
+        document.querySelectorAll(".game-tab").forEach((b) => {
+          const isSelected = b.dataset.game === selected;
+          b.classList.toggle("bg-[#133B3A]", isSelected);
+          b.classList.toggle("text-[#FAF7F0]", isSelected);
+          b.classList.toggle("bg-white", !isSelected);
+          b.classList.toggle("text-[#133B3A]", !isSelected);
+        });
+
+        resetGameProgress(true);
+      });
+    });
+
+    // 目標次數切換（5次 / 10次）
+    document.querySelectorAll(".target-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        initAudioContext();
+        state.targetReps = Number(btn.dataset.target);
+        document.querySelectorAll(".target-btn").forEach((b) => {
+          const active = Number(b.dataset.target) === state.targetReps;
+          b.classList.toggle("bg-[#133B3A]", active);
+          b.classList.toggle("text-white", active);
+          b.classList.toggle("bg-white", !active);
+          b.classList.toggle("text-[#133B3A]", !active);
+        });
+        resetGameProgress(false);
+        speak(`目標已調整為 ${state.targetReps} 次，加油！`, true);
+      });
+    });
+
+    // 語音開關按鈕
+    document.getElementById("btnToggleVoice").addEventListener("click", () => {
+      initAudioContext();
+      state.voiceEnabled = !state.voiceEnabled;
+      document.getElementById("voiceIcon").textContent = state.voiceEnabled ? "🔊" : "🔇";
+      document.getElementById("voiceLabel").textContent = state.voiceEnabled ? "語音開啟" : "語音靜音";
+      if (state.voiceEnabled) {
+        speak("語音鼓勵已開啟！", true);
+      } else if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
+
+    // 啟動／關閉攝影機按鈕
+    document.getElementById("btnToggleSimMode").addEventListener("click", () => {
+      if (state.isCameraActive) {
+        stopCamera();
+        speak("已切換為滑鼠模擬體驗模式。", true);
+      } else {
+        startCamera();
+      }
+    });
+
+    // 重新校準按鈕
+    document.getElementById("btnRecalibrate").addEventListener("click", () => {
+      startCalibration();
+    });
+
+    // 結算視窗按鈕
+    document.getElementById("btnPlayAgain").addEventListener("click", () => {
+      resetGameProgress(true);
+    });
+
+    document.getElementById("btnNextGame").addEventListener("click", () => {
+      const order = ["fruit", "penguin", "leaves"];
+      const nextIdx = (order.indexOf(state.currentGame) + 1) % order.length;
+      const nextGame = order[nextIdx];
+      document.querySelector(`.game-tab[data-game="${nextGame}"]`).click();
+    });
+
+    // 啟動主繪圖迴圈
+    window.addEventListener("load", () => {
+      spawnNextFruit();
+      updateSimHint();
+      requestAnimationFrame(renderFrame);
+    });
+  </script>
+</body>
+</html>
